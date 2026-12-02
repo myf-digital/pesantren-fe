@@ -8,9 +8,8 @@ import Grid from '@mui/material/Grid2'
 import Box from '@mui/material/Box'
 import Typography from '@mui/material/Typography'
 
-import { format } from 'date-fns'
-
 import DashboardLayout from '../common/DashboardLayout'
+import DashboardPeriod, { useDashboardPeriod } from '../common/DashboardPeriod'
 import DashboardSection from '../common/DashboardSection'
 import DashboardCard from '../common/DashboardCard'
 import DashboardStatus from '../common/DashboardStatus'
@@ -22,15 +21,12 @@ import { useAppDispatch } from '@/redux-store/hook'
 export default function ExecutiveDashboard() {
   const dispatch = useAppDispatch()
   const router = useRouter()
+  const { period, handlePeriodChange, dateParams } = useDashboardPeriod()
 
   const [summaryData, setSummaryData] = useState<any>([])
 
-  const getSummaryExecutive = async () => {
-    const result = await dispatch(
-      fetchSummaryExecutive({
-        tanggal: format(new Date(), 'yyyy-MM-dd')
-      })
-    ).unwrap()
+  const getSummaryExecutive = async (request: { unwrap: () => Promise<any> }) => {
+    const result = await request.unwrap()
 
     const { data } = result
 
@@ -58,8 +54,13 @@ export default function ExecutiveDashboard() {
   }
 
   useEffect(() => {
-    getSummaryExecutive()
-  }, [])
+    const request = dispatch(fetchSummaryExecutive(dateParams))
+
+    // Abaikan error karena request dibatalkan (ganti periode / unmount)
+    getSummaryExecutive(request).catch(() => {})
+
+    return () => request.abort()
+  }, [dispatch, dateParams])
 
   const navigate = (kode: string) => {
     if (kode === 'KEPESANTRENAN') {
@@ -77,6 +78,11 @@ export default function ExecutiveDashboard() {
 
   return (
     <DashboardLayout>
+      <Box sx={{ p: 2, display: 'flex', justifyContent: 'flex-end' }}>
+        <Box sx={{ width: { xs: '100%', sm: 260 } }}>
+          <DashboardPeriod period={period} onChange={handlePeriodChange} />
+        </Box>
+      </Box>
       <DashboardSection title=''>
         <Grid container spacing={4} sx={{ p: 2 }}>
           {summaryData.map(([name, score, icon, kode]: any) => (

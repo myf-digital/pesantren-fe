@@ -13,6 +13,7 @@ import Typography from '@mui/material/Typography'
 import { format } from 'date-fns'
 
 import DashboardLayout from '../common/DashboardLayout'
+import DashboardPeriod, { useDashboardPeriod } from '../common/DashboardPeriod'
 import DashboardSection from '../common/DashboardSection'
 import DashboardKpi from '../common/DashboardKpi'
 import DashboardLineChart from '../common/DashboardLineChart'
@@ -38,18 +39,18 @@ const formatNumber = (val: number | string | null | undefined): string => {
 export default function PesantrenDashboard() {
   const dispatch = useAppDispatch()
   const router = useRouter()
-  const today = format(new Date(), 'yyyy-MM-dd')
+  const { period, handlePeriodChange, dateParams, reportParams, periodLabel } = useDashboardPeriod()
 
   const attendanceHref = (status: string) =>
-    `/app/report/absen-harian-santri/list?${new URLSearchParams({ status, tanggal_mulai: today, tanggal_selesai: today })}`
+    `/app/report/absen-harian-santri/list?${new URLSearchParams({ status, ...reportParams })}`
 
   const [summaryData, setSummaryData] = useState<any>({})
   const [units, setUnits] = useState<any>([])
   const [trends, setTrends] = useState<any>([])
   const [topLokasi, setTopLokasi] = useState<any>([])
 
-  const getKepesantrenanLevelTwo = async () => {
-    const result = await dispatch(fetchKepesantrenanLevelTwo({})).unwrap()
+  const getKepesantrenanLevelTwo = async (request: { unwrap: () => Promise<any> }) => {
+    const result = await request.unwrap()
 
     const { data } = result
 
@@ -132,13 +133,18 @@ export default function PesantrenDashboard() {
   }
 
   useEffect(() => {
-    getKepesantrenanLevelTwo()
-  }, [])
+    const request = dispatch(fetchKepesantrenanLevelTwo(dateParams))
+
+    // Abaikan error karena request dibatalkan (ganti periode / unmount)
+    getKepesantrenanLevelTwo(request).catch(() => {})
+
+    return () => request.abort()
+  }, [dispatch, dateParams])
 
   return (
     <DashboardLayout>
       <DashboardSection>
-        <Grid container spacing={4} sx={{ p: 2 }}>
+        <Box sx={{ p: 2, display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 2 }}>
           <Button
             variant='contained'
             size='small'
@@ -148,7 +154,10 @@ export default function PesantrenDashboard() {
           >
             Back
           </Button>
-        </Grid>
+          <Box sx={{ width: { xs: '100%', sm: 260 } }}>
+            <DashboardPeriod period={period} onChange={handlePeriodChange} />
+          </Box>
+        </Box>
         <Grid container spacing={4} sx={{ p: 2 }}>
           <Grid size={{ xs: 12, sm: 6, md: 3, lg: 3.6 }}>
             <DashboardKpi
@@ -450,7 +459,7 @@ export default function PesantrenDashboard() {
           </Grid>
           <Grid size={{ xs: 6, sm: 6, md: 3, lg: 1.2 }}>
             <DashboardKpi
-              title='Hadir Hari Ini'
+              title={`Hadir ${periodLabel}`}
               href={attendanceHref('Hadir')}
               value={formatNumber(summaryData?.hadir)}
               subtitle={`${((summaryData?.hadir / summaryData?.total_santri) * 100).toFixed(1)}% dari total santri`}
@@ -462,7 +471,7 @@ export default function PesantrenDashboard() {
           <Grid size={{ xs: 6, sm: 6, md: 3, lg: 1.2 }}>
             <DashboardKpi
               title='Izin Aktif'
-              href={`/app/report/perizinan-santri/list?${new URLSearchParams({ status: 'Disetujui', jenis_izin: 'Izin', kondisi: 'Normal', tanggal_mulai: today, tanggal_selesai: today })}`}
+              href={`/app/report/perizinan-santri/list?${new URLSearchParams({ status: 'Disetujui', jenis_izin: 'Izin', kondisi: 'Normal', ...reportParams })}`}
               value={formatNumber(summaryData?.izin)}
               subtitle={`${summaryData?.persentase_izin}% dari total santri`}
               icon='tabler-file-description'

@@ -14,6 +14,7 @@ import Button from '@mui/material/Button'
 import { format } from 'date-fns'
 
 import DashboardLayout from '../common/DashboardLayout'
+import DashboardPeriod, { useDashboardPeriod } from '../common/DashboardPeriod'
 import DashboardSection from '../common/DashboardSection'
 import DashboardKpi from '../common/DashboardKpi'
 import DashboardCard from '../common/DashboardCard'
@@ -227,10 +228,10 @@ const groupReportByCabang = (data: ReportItem[]) => {
 export default function FormalDashboard() {
   const dispatch = useAppDispatch()
   const router = useRouter()
-  const today = format(new Date(), 'yyyy-MM-dd')
+  const { period, handlePeriodChange, dateParams, reportParams, periodLabel } = useDashboardPeriod()
 
-  const attendanceHref = `/app/report/absen-kelas-santri/list?${new URLSearchParams({ tanggal_mulai: today, tanggal_selesai: today })}`
-  const journalHref = `/app/report/jurnal-kelas/list?${new URLSearchParams({ tanggal_mulai: today, tanggal_selesai: today })}`
+  const attendanceHref = `/app/report/absen-kelas-santri/list?${new URLSearchParams(reportParams)}`
+  const journalHref = `/app/report/jurnal-kelas/list?${new URLSearchParams(reportParams)}`
 
   const [summaryData, setSummaryData] = useState<any>({})
 
@@ -238,8 +239,8 @@ export default function FormalDashboard() {
   const [raports, setRaports] = useState<any>([])
   const [trends, setTrends] = useState<any>([])
 
-  const getFormalLevelTwo = async () => {
-    const result = await dispatch(fetchFormalLevelTwo({})).unwrap()
+  const getFormalLevelTwo = async (request: { unwrap: () => Promise<any> }) => {
+    const result = await request.unwrap()
 
     const { data } = result
 
@@ -296,12 +297,17 @@ export default function FormalDashboard() {
   }
 
   useEffect(() => {
-    getFormalLevelTwo()
-  }, [])
+    const request = dispatch(fetchFormalLevelTwo(dateParams))
+
+    // Abaikan error karena request dibatalkan (ganti periode / unmount)
+    getFormalLevelTwo(request).catch(() => {})
+
+    return () => request.abort()
+  }, [dispatch, dateParams])
 
   return (
     <DashboardLayout>
-      <Grid container spacing={4} sx={{ p: 2 }}>
+      <Box sx={{ p: 2, display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 2 }}>
         <Button
           variant='contained'
           size='small'
@@ -311,7 +317,10 @@ export default function FormalDashboard() {
         >
           Back
         </Button>
-      </Grid>
+        <Box sx={{ width: { xs: '100%', sm: 260 } }}>
+          <DashboardPeriod period={period} onChange={handlePeriodChange} />
+        </Box>
+      </Box>
       <DashboardSection>
         <Grid container spacing={4} sx={{ p: 2 }}>
           <Grid size={{ xs: 12, sm: 6, md: 3, lg: 3.6 }}>
@@ -635,7 +644,7 @@ export default function FormalDashboard() {
           </Grid>
           <Grid size={{ xs: 6, md: 1.4 }}>
             <DashboardKpi
-              title='Absensi Santri Hari Ini'
+              title={`Absensi Santri ${periodLabel}`}
               href={attendanceHref}
               value={`${((summaryData?.kpi_utama?.absensi_santri / summaryData?.kpi_utama?.total_santri) * 100).toFixed(1)}%`}
               subtitle={`${formatNumber(summaryData?.kpi_utama?.absensi_santri)} dari ${formatNumber(summaryData?.kpi_utama?.total_santri)} hadir`}
@@ -646,7 +655,7 @@ export default function FormalDashboard() {
           </Grid>
           <Grid size={{ xs: 6, md: 1.4 }}>
             <DashboardKpi
-              title='Absensi Guru Hari Ini'
+              title={`Absensi Guru ${periodLabel}`}
               href={journalHref}
               value={`${((summaryData?.kpi_utama?.absensi_guru / summaryData?.kpi_utama?.total_guru) * 100).toFixed(1)}%`}
               subtitle={`${formatNumber(summaryData?.kpi_utama?.absensi_guru)} dari ${formatNumber(summaryData?.kpi_utama?.total_guru)} hadir`}
@@ -657,7 +666,7 @@ export default function FormalDashboard() {
           </Grid>
           <Grid size={{ xs: 6, md: 1.4 }}>
             <DashboardKpi
-              title='Jam Pelajaran Hari Ini'
+              title={`Jam Pelajaran ${periodLabel}`}
               href={journalHref}
               value={formatNumber(summaryData?.kpi_utama?.jp_terjadwal)}
               subtitle={`Terlaksana ${formatNumber(summaryData?.kpi_utama?.jp_terlaksana)} (${summaryData?.kpi_utama?.persentase_jp_terlaksana}%)`}
@@ -689,7 +698,7 @@ export default function FormalDashboard() {
           </Grid>
           <Grid size={{ xs: 12, md: 3 }}>
             <DashboardDonut
-              title='Absensi Santri Hari Ini (Total)'
+              title={`Absensi Santri ${periodLabel} (Total)`}
               total='2.184'
               totalLabel='Santri'
               items={[
@@ -702,7 +711,7 @@ export default function FormalDashboard() {
           </Grid>
           <Grid size={{ xs: 12, md: 3 }}>
             <DashboardDonut
-              title='Absensi Guru Hari Ini (Total)'
+              title={`Absensi Guru ${periodLabel} (Total)`}
               total='146'
               totalLabel='Guru'
               items={[

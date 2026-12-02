@@ -12,6 +12,7 @@ import Button from '@mui/material/Button'
 import Alert from '@mui/material/Alert'
 
 import DashboardLayout from '../common/DashboardLayout'
+import DashboardPeriod, { useDashboardPeriod } from '../common/DashboardPeriod'
 import DashboardSection from '../common/DashboardSection'
 import DashboardKpi from '../common/DashboardKpi'
 import DashboardCard from '../common/DashboardCard'
@@ -117,13 +118,16 @@ const date = (value?: string | null) => (value ? dateFormat.format(new Date(valu
 export default function KeuanganDashboard() {
   const dispatch = useAppDispatch()
   const router = useRouter()
+  const { period: selectedPeriod, handlePeriodChange, dateParams } = useDashboardPeriod()
   const [summaryData, setSummaryData] = useState<FinanceDashboardData | null>(null)
   const [error, setError] = useState(false)
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
-    const request = dispatch(fetchKeuanganLevelTwo({}))
+    const request = dispatch(fetchKeuanganLevelTwo(dateParams))
     let cancelled = false
+
+    setError(false)
 
     const getKeuanganLevelTwo = async () => {
       try {
@@ -148,7 +152,7 @@ export default function KeuanganDashboard() {
       cancelled = true
       request.abort()
     }
-  }, [dispatch, attempt])
+  }, [dispatch, attempt, dateParams])
 
   const period = summaryData?.parameter_dashboard
   const target = summaryData?.session_1_target_pencapaian
@@ -194,7 +198,7 @@ export default function KeuanganDashboard() {
 
   return (
     <DashboardLayout>
-      <Grid container spacing={4} sx={{ p: 2 }}>
+      <Box sx={{ p: 2, display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 2 }}>
         <Button
           variant='contained'
           size='small'
@@ -204,7 +208,10 @@ export default function KeuanganDashboard() {
         >
           Back
         </Button>
-      </Grid>
+        <Box sx={{ width: { xs: '100%', sm: 260 } }}>
+          <DashboardPeriod period={selectedPeriod} onChange={handlePeriodChange} />
+        </Box>
+      </Box>
       {error ? (
         <Alert
           severity='error'

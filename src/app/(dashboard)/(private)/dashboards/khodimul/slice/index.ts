@@ -111,7 +111,7 @@ export const fetchSummaryExecutive = createAsyncThunk<any, any>(
   'summary-executive/fetchAll',
   async (params, thunkAPI) => {
     try {
-      const response = await api.get(`/summary-executive`, { params })
+      const response = await api.get(`/summary-executive`, { params, signal: thunkAPI.signal })
 
       return response.data
     } catch (e: any) {
@@ -124,7 +124,7 @@ export const fetchKepesantrenanLevelTwo = createAsyncThunk<any, any>(
   'kepesantrenan-level-two/fetchAll',
   async (params, thunkAPI) => {
     try {
-      const response = await api.get(`/kepesantrenan-level-two`, { params })
+      const response = await api.get(`/kepesantrenan-level-two`, { params, signal: thunkAPI.signal })
 
       return response.data
     } catch (e: any) {
@@ -135,7 +135,7 @@ export const fetchKepesantrenanLevelTwo = createAsyncThunk<any, any>(
 
 export const fetchFormalLevelTwo = createAsyncThunk<any, any>('formal-level-two/fetchAll', async (params, thunkAPI) => {
   try {
-    const response = await api.get(`/formal-level-two`, { params })
+    const response = await api.get(`/formal-level-two`, { params, signal: thunkAPI.signal })
 
     return response.data
   } catch (e: any) {
@@ -147,7 +147,7 @@ export const fetchNonFormalLevelTwo = createAsyncThunk<any, any>(
   'non-formal-level-two/fetchAll',
   async (params, thunkAPI) => {
     try {
-      const response = await api.get(`/non-formal-level-two`, { params })
+      const response = await api.get(`/non-formal-level-two`, { params, signal: thunkAPI.signal })
 
       return response.data
     } catch (e: any) {
