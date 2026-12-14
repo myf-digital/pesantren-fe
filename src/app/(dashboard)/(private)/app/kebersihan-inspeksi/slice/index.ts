@@ -246,6 +246,19 @@ export const postExportPetugas = createAsyncThunk<any, any>(
   }
 )
 
+export const fetchKebersihanPetugasDetail = createAsyncThunk<
+  any,
+  { id_petugas: string; tanggal_awal: string; tanggal_akhir: string }
+>('kebersihan-inspeksi-petugas/fetchDetail', async ({ id_petugas, ...params }, thunkAPI) => {
+  const response = await api.get(`/app/kebersihan-inspeksi-petugas/${id_petugas}/detail`, {
+    params,
+    signal: thunkAPI.signal,
+    showLoading: false
+  } as any)
+
+  return response.data
+})
+
 /* --------------------------
    4. Slice + Reducers
 --------------------------- */

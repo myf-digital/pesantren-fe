@@ -1,7 +1,7 @@
 'use client'
 
 // ** React Imports
-import React, { useCallback, useEffect, useState, useRef, Fragment } from 'react'
+import React, { useCallback, useEffect, useMemo, useState, useRef, Fragment } from 'react'
 
 import { useSearchParams, useRouter } from 'next/navigation'
 
@@ -125,7 +125,6 @@ const FormValidationBasic = () => {
   const storeCabang = useAppSelector(state => state.cabang)
   const storeLokasi = useAppSelector(state => state.location)
   const storePegawai = useAppSelector(state => state.guru_mata_pelajaran)
-  const storeJadwal = useAppSelector(state => state.jadwal_inspeksi_kebersihan)
   const storeSlot = useAppSelector(state => state.master_slot_waktu)
 
   interface FormData {
@@ -203,6 +202,11 @@ const FormValidationBasic = () => {
   const [showManual, setShowManual] = useState(false)
   const qrCode = useRef(null)
 
+  // Jadwal milik petugas terpilih. Disimpan lokal (bukan store redux) supaya tidak
+  // memakai data jadwal sisa dari halaman lain sebelum fetch petugas ini selesai.
+  const [jadwalList, setJadwalList] = useState<any[]>([])
+  const [jadwalLoaded, setJadwalLoaded] = useState(false)
+
   const {
     control,
     handleSubmit,
@@ -278,7 +282,12 @@ const FormValidationBasic = () => {
           })
 
           // get jadwal sesuai petugas
-          dispatch(fetchJadwalInspeksiKebersihanAll({ is_active: 'true', id_petugas: datas.id_petugas.value }))
+          dispatch(fetchJadwalInspeksiKebersihanAll({ is_active: 'true', id_petugas: datas.id_petugas.value })).then(
+            r => {
+              setJadwalList(r?.payload?.data || [])
+              setJadwalLoaded(true)
+            }
+          )
 
           setState(datas)
           reset(datas)
@@ -339,37 +348,46 @@ const FormValidationBasic = () => {
     }
   }, [onCancel, store])
 
-  useEffect(() => {
-    if (storeCabang.datas.length > 0 && !Boolean(id)) {
-      let findCabang = null
+  // Cabang dari role aktif user login. Fallback cocokkan nama cabang untuk sesi lama
+  // yang belum menyimpan id_cabang (sebelum login ulang).
+  const userCabang = useMemo(() => {
+    if (currentUser?.id_cabang) {
+      const byId = storeCabang.datas.find(c => String(c.id_cabang) === String(currentUser.id_cabang))
 
-      if (queryCabangId) {
-        findCabang = storeCabang.datas.find(cabang => String(cabang.id_cabang) === String(queryCabangId))
-      }
-
-      if (!findCabang && currentUser?.pegawai) {
-        findCabang = storeCabang.datas.find(
-          cabang => cabang.id_cabang === currentUser?.pegawai?.organizationUnit?.id_cabang
-        )
-      }
-
-      if (findCabang) {
-        setValue('id_cabang', {
-          value: findCabang.id_cabang,
-          label: findCabang.nama_cabang
-        } as any)
-        setState(prevState => {
-          return {
-            ...prevState,
-            id_cabang: {
-              value: findCabang.id_cabang,
-              label: findCabang.nama_cabang
-            }
-          }
-        })
-      }
+      if (byId) return byId
     }
-  }, [storeCabang.datas, queryCabangId])
+
+    const name = String(currentUser?.cabang_name || '')
+      .trim()
+      .toLowerCase()
+
+    if (!name) return undefined
+
+    return storeCabang.datas.find(
+      c =>
+        String(c.nama_cabang || '')
+          .trim()
+          .toLowerCase() === name
+    )
+  }, [storeCabang.datas, currentUser?.id_cabang, currentUser?.cabang_name])
+
+  useEffect(() => {
+    if (storeCabang.datas.length === 0 || Boolean(id)) return
+
+    // Cabang user login diutamakan; query id_cabang hanya untuk user tanpa cabang (mis. admin pusat)
+    let findCabang = userCabang
+
+    if (!findCabang && queryCabangId) {
+      findCabang = storeCabang.datas.find(cabang => String(cabang.id_cabang) === String(queryCabangId))
+    }
+
+    if (findCabang) {
+      const option = { value: findCabang.id_cabang, label: findCabang.nama_cabang }
+
+      setValue('id_cabang', option as any)
+      setState(prevState => ({ ...prevState, id_cabang: option }))
+    }
+  }, [storeCabang.datas, queryCabangId, userCabang, id, setValue])
 
   useEffect(() => {
     if (storeLokasi.datas.length > 0 && !Boolean(id) && queryLokasiId) {
@@ -411,7 +429,7 @@ const FormValidationBasic = () => {
           pegawai => pegawai.id_pegawai === currentUser?.pegawai?.id_pegawai
         )
 
-        if (findPegawai) {
+        if (findPegawai && state.id_petugas?.value !== findPegawai.id_pegawai) {
           handleJadwal({
             value: findPegawai.id_pegawai,
             label: findPegawai.nama_lengkap
@@ -432,31 +450,89 @@ const FormValidationBasic = () => {
         }
       }
     }
-  }, [storePegawai.pegawai])
+  }, [storePegawai.pegawai, currentUser?.pegawai?.id_pegawai])
 
-  useEffect(() => {
-    if (storeJadwal.datas.length == 0 && storeSlot.datas.length > 0 && !Boolean(id)) {
-      const timeNow = formatDate(state.waktu, 'HH:mm')
+  // Jadwal petugas untuk hari pada tanggal inspeksi (dan cabang terpilih)
+  const todayJadwal = useMemo(() => {
+    const day = getDay(new Date(state.tanggal))
+    const hari = day === 0 ? 7 : day
+    const idCabang = state.id_cabang?.value
 
-      const findSlot = storeSlot.datas.find(slot => timeNow >= slot.jam_mulai && timeNow < slot.jam_selesai)
+    return jadwalList.filter(
+      r => Number(r.hari) === hari && (!idCabang || !r.id_cabang || String(r.id_cabang) === String(idCabang))
+    )
+  }, [jadwalList, state.tanggal, state.id_cabang?.value])
 
-      if (findSlot) {
-        setValue('kode_slot', {
-          value: findSlot.kode_slot,
-          label: `${findSlot.kode_slot} (${findSlot.jam_mulai?.slice(0, -3)} - ${findSlot.jam_selesai?.slice(0, -3)})`
-        } as any)
-        setState(prevState => {
-          return {
-            ...prevState,
-            kode_slot: {
-              value: findSlot.kode_slot,
-              label: findSlot.kode_slot
-            }
-          }
-        })
-      }
+  const slotLabel = (slot: any) =>
+    `${slot.kode_slot} (${slot.jam_mulai?.slice(0, -3)} - ${slot.jam_selesai?.slice(0, -3)})`
+
+  const applyJadwal = (jadwal: any) => {
+    const slot = jadwal.master_slot_waktu
+
+    const jadwalOption = {
+      value: jadwal.id_jadwal,
+      label: `${haris.find(d => d.value === jadwal.hari)?.label?.toUpperCase()} ${jadwal.kode_slot}`
     }
-  }, [storeJadwal.datas, storeSlot.datas])
+
+    setValue('id_jadwal', jadwalOption as any)
+    setValue('kode_slot', { value: slot.kode_slot, label: slotLabel(slot) } as any)
+    setState(prevState => ({
+      ...prevState,
+      id_jadwal: jadwalOption,
+      kode_slot: { value: slot.kode_slot, label: slot.kode_slot }
+    }))
+  }
+
+  // Auto pilih jadwal/slot sesuai jam sekarang, setelah jadwal petugas selesai dimuat
+  useEffect(() => {
+    if (Boolean(id)) return
+
+    // Petugas sudah dipilih tapi jadwalnya belum termuat: tunggu
+    if (state.id_petugas?.value && !jadwalLoaded) return
+
+    const timeNow = formatDate(state.waktu, 'HH:mm')
+
+    if (todayJadwal.length > 0) {
+      if (state.id_jadwal?.value) return
+
+      const findJadwal = todayJadwal.find(
+        (j: any) =>
+          j.master_slot_waktu && timeNow >= j.master_slot_waktu.jam_mulai && timeNow < j.master_slot_waktu.jam_selesai
+      )
+
+      if (findJadwal) applyJadwal(findJadwal)
+
+      return
+    }
+
+    // Petugas tidak punya jadwal hari ini: pakai master slot sesuai jam sekarang
+    if (state.kode_slot?.value || storeSlot.datas.length === 0) return
+
+    const findSlot = storeSlot.datas.find(slot => timeNow >= slot.jam_mulai && timeNow < slot.jam_selesai)
+
+    if (findSlot) {
+      setValue('kode_slot', { value: findSlot.kode_slot, label: slotLabel(findSlot) } as any)
+      setState(prevState => ({
+        ...prevState,
+        kode_slot: { value: findSlot.kode_slot, label: findSlot.kode_slot }
+      }))
+    }
+
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, jadwalLoaded, todayJadwal, storeSlot.datas, state.id_petugas?.value])
+
+  // Opsi slot: hanya slot dari jadwal petugas hari ini; bila tidak ada jadwal, semua master slot
+  const slotOptions = useMemo(() => {
+    if (todayJadwal.length === 0) return storeSlot.datas
+
+    const map = new Map<string, any>()
+
+    todayJadwal.forEach((j: any) => {
+      if (j.master_slot_waktu) map.set(String(j.master_slot_waktu.kode_slot), j.master_slot_waktu)
+    })
+
+    return Array.from(map.values()).sort((a, b) => String(a.jam_mulai).localeCompare(String(b.jam_mulai)))
+  }, [todayJadwal, storeSlot.datas])
 
   const onSubmit = () => {
     if (loading) return
@@ -534,52 +610,22 @@ const FormValidationBasic = () => {
   }
 
   const handleJadwal = (e: any) => {
-    if (!e) return
+    // Ganti petugas: kosongkan jadwal & slot lama, lalu muat jadwal petugas baru
     setValue('id_jadwal', null)
+    setValue('kode_slot', null)
     setState(prevState => ({
       ...prevState,
-      id_jadwal: null
+      id_jadwal: null,
+      kode_slot: null
     }))
+    setJadwalList([])
+    setJadwalLoaded(false)
+
+    if (!e?.value) return
+
     dispatch(fetchJadwalInspeksiKebersihanAll({ is_active: 'true', id_petugas: e.value })).then(res => {
-      const {
-        payload: { data }
-      } = res
-
-      if (data && data.length > 0) {
-        const day = getDay(state.tanggal) != 0 ? getDay(state.tanggal) : 7
-        const timeNow = formatDate(state.waktu, 'HH:mm')
-
-        const findSlot = data.find(
-          (slot: any) =>
-            day == slot?.hari &&
-            timeNow >= slot?.master_slot_waktu?.jam_mulai &&
-            timeNow < slot?.master_slot_waktu?.jam_selesai
-        )
-
-        if (findSlot) {
-          setValue('id_jadwal', {
-            value: findSlot.id_jadwal,
-            label: `${haris.find(d => d.value === findSlot.hari)?.label?.toUpperCase()} ${findSlot.kode_slot}`
-          } as any)
-          setValue('kode_slot', {
-            value: findSlot.master_slot_waktu.kode_slot,
-            label: `${findSlot.master_slot_waktu.kode_slot} (${findSlot.master_slot_waktu.jam_mulai?.slice(0, -3)} - ${findSlot.master_slot_waktu.jam_selesai?.slice(0, -3)})`
-          } as any)
-          setState(prevState => {
-            return {
-              ...prevState,
-              id_jadwal: {
-                value: findSlot.id_jadwal,
-                label: `${haris.find(d => d.value === findSlot.hari)?.label?.toUpperCase()} ${findSlot.kode_slot}`
-              },
-              kode_slot: {
-                value: findSlot.master_slot_waktu.kode_slot,
-                label: findSlot.master_slot_waktu.kode_slot
-              }
-            }
-          })
-        }
-      }
+      setJadwalList(res?.payload?.data || [])
+      setJadwalLoaded(true)
     })
   }
 
@@ -627,7 +673,7 @@ const FormValidationBasic = () => {
             }
           }
         },
-        readOnly: Boolean(view)
+        readOnly: Boolean(view) || Boolean(userCabang)
       }),
       field({
         type: 'select',
@@ -675,19 +721,13 @@ const FormValidationBasic = () => {
         placeholder: 'Pilih Jadwal',
         required: false,
         options: {
-          values: storeJadwal.datas
-            .filter(r => {
-              const day = new Date().getDay()
-
-              return r.hari == (day == 0 ? 7 : day)
-            })
-            .map(r => {
-              return {
-                label: `${haris.find(d => d.value === r.hari)?.label?.toUpperCase()} ${r.kode_slot} (${r.master_slot_waktu?.jam_mulai?.slice(0, -3)} - ${r.master_slot_waktu?.jam_selesai?.slice(0, -3)})`,
-                value: r.id_jadwal,
-                master_slot_waktu: r.master_slot_waktu
-              }
-            }),
+          values: todayJadwal.map(r => {
+            return {
+              label: `${haris.find(d => d.value === r.hari)?.label?.toUpperCase()} ${r.kode_slot} (${r.master_slot_waktu?.jam_mulai?.slice(0, -3)} - ${r.master_slot_waktu?.jam_selesai?.slice(0, -3)})`,
+              value: r.id_jadwal,
+              master_slot_waktu: r.master_slot_waktu
+            }
+          }),
           onChange: (newValue: any) => {
             if (!newValue) return
             setValue('kode_slot', {
@@ -714,9 +754,9 @@ const FormValidationBasic = () => {
         placeholder: 'Pilih Slot',
         required: true,
         options: {
-          values: storeSlot.datas.map(r => {
+          values: slotOptions.map(r => {
             return {
-              label: `${r.kode_slot} (${r.jam_mulai?.slice(0, -3)} - ${r.jam_selesai?.slice(0, -3)})`,
+              label: slotLabel(r),
               value: r.kode_slot
             }
           })

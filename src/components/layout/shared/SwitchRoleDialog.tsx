@@ -131,6 +131,7 @@ export const SwitchRoleDialog: React.FC<SwitchRoleDialogProps> = ({ open, onClos
             role_name: activeRoleName,
             id_resource_role: item.id_resource_role || rawActiveRole?.id_resource_role || userdata.id_resource_role,
             cabang_name: activeCabangName,
+            id_cabang: rawActiveRole?.id_cabang || rawActiveRole?.cabang?.id_cabang || null,
             pegawai: userdata.pegawai
               ? { id_pegawai: userdata.pegawai.id_pegawai, nama_lengkap: userdata.pegawai.nama_lengkap }
               : session?.userdata?.pegawai

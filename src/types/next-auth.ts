@@ -14,6 +14,7 @@ declare module "next-auth" {
       role_name?: string
       id_resource_role?: string
       cabang_name?: string
+      id_cabang?: string | null
       pegawai?: any
       active_role?: any
       available_roles?: any[]
@@ -32,6 +33,7 @@ declare module "next-auth" {
       role_name?: string
       id_resource_role?: string
       cabang_name?: string
+      id_cabang?: string | null
       pegawai?: any
       active_role?: any
       available_roles?: any[]
@@ -52,6 +54,7 @@ declare module "next-auth/jwt" {
       role_name?: string
       id_resource_role?: string
       cabang_name?: string
+      id_cabang?: string | null
       pegawai?: any
       active_role?: any
       available_roles?: any[]

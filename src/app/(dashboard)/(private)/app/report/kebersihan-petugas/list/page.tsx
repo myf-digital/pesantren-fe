@@ -13,6 +13,8 @@ import { Box, TextField, Toolbar } from '@mui/material'
 import Tooltip from '@mui/material/Tooltip'
 import Button from '@mui/material/Button'
 import Typography from '@mui/material/Typography'
+import IconButton from '@mui/material/IconButton'
+import TableCell from '@mui/material/TableCell'
 
 import { toast } from 'react-toastify'
 
@@ -28,6 +30,8 @@ import '@assets/iconify-icons/generated-icons.css'
 import { useCan } from '@/hooks/useCan'
 
 import AppReactDatepicker from '@/libs/styles/AppReactDatepicker'
+
+import DetailPetugasKalenderDialog from '../components/DetailPetugasKalenderDialog'
 
 const PickersComponent = forwardRef(({ ...props }: any, ref) => {
   return <TextField inputRef={ref} fullWidth size='small' {...props} />
@@ -64,6 +68,10 @@ const TableKebersihanPetugas = () => {
   )
 
   const [searchTyped, setSearchTyped] = useState(initialQ)
+
+  // Modal kalender detail petugas
+  const [detailPetugas, setDetailPetugas] = useState<any>(null)
+  const [openDetail, setOpenDetail] = useState(false)
 
   const executeFetchData = useCallback(
     (overrides?: any) => {
@@ -180,6 +188,22 @@ const TableKebersihanPetugas = () => {
       return {
         page: page,
         fields: [
+          tableColumn('OPTION', 'act-x', 'center', ((row: any) => (
+            <TableCell size='small' align='center' sx={{ borderBottom: 0 }}>
+              <Tooltip title='Lihat Kalender'>
+                <IconButton
+                  size='small'
+                  color='primary'
+                  onClick={() => {
+                    setDetailPetugas(row)
+                    setOpenDetail(true)
+                  }}
+                >
+                  <i className='tabler-calendar-search' />
+                </IconButton>
+              </Tooltip>
+            </TableCell>
+          )) as any),
           tableColumn('PETUGAS', 'nama_lengkap'),
           tableColumn('JADWAL', 'total_jadwal'),
           tableColumn('INSPEKSI', 'inspeksi'),
@@ -323,6 +347,14 @@ const TableKebersihanPetugas = () => {
           <TableView model={buildTable()} changeSort={null} />
         </Card>
       </Grid>
+
+      <DetailPetugasKalenderDialog
+        open={openDetail}
+        onClose={() => setOpenDetail(false)}
+        petugas={detailPetugas}
+        tanggalAwal={tanggalAwal}
+        tanggalAkhir={tanggalAkhir}
+      />
     </Grid>
   )
 }

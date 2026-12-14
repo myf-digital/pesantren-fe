@@ -51,6 +51,7 @@ export const authOptions: NextAuthOptions = {
               role_name: roleName,
               id_resource_role: rawActiveRole?.id_resource_role || data.userdata.id_resource_role,
               cabang_name: cabangName,
+              id_cabang: rawActiveRole?.id_cabang || rawActiveRole?.cabang?.id_cabang || null,
               pegawai: data.userdata.pegawai
                 ? { id_pegawai: data.userdata.pegawai.id_pegawai, nama_lengkap: data.userdata.pegawai.nama_lengkap }
                 : null
