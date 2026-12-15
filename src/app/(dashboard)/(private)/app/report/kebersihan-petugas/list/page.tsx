@@ -37,6 +37,9 @@ const PickersComponent = forwardRef(({ ...props }: any, ref) => {
   return <TextField inputRef={ref} fullWidth size='small' {...props} />
 })
 
+// Kirim tanggal kalender lokal, bukan Date mentah (UTC) yang bisa bergeser satu hari
+const toTanggal = (value: Date | string | null | undefined) => (value ? format(new Date(value), 'yyyy-MM-dd') : '')
+
 const TableKebersihanPetugas = () => {
   // ** Hooks
   const router = useRouter()
@@ -73,14 +76,22 @@ const TableKebersihanPetugas = () => {
   const [detailPetugas, setDetailPetugas] = useState<any>(null)
   const [openDetail, setOpenDetail] = useState(false)
 
+  // Rentang yang dipakai data tabel saat ini, supaya modal memakai periode yang sama
+  const [appliedRange, setAppliedRange] = useState({ awal: tanggalAwal, akhir: tanggalAkhir })
+
   const executeFetchData = useCallback(
     (overrides?: any) => {
+      const awal = overrides?.tanggal_awal !== undefined ? overrides.tanggal_awal : tanggalAwal
+      const akhir = overrides?.tanggal_akhir !== undefined ? overrides.tanggal_akhir : tanggalAkhir
+
+      setAppliedRange({ awal, akhir })
+
       dispatch(
         fetchKebersihanPetugasPage({
           page: overrides?.page !== undefined ? overrides.page : page,
           perPage: overrides?.perPage !== undefined ? overrides.perPage : perPage,
-          tanggal_awal: overrides?.tanggal_awal !== undefined ? overrides.tanggal_awal : tanggalAwal || '',
-          tanggal_akhir: overrides?.tanggal_akhir !== undefined ? overrides.tanggal_akhir : tanggalAkhir || '',
+          tanggal_awal: toTanggal(awal),
+          tanggal_akhir: toTanggal(akhir),
           q: overrides?.q !== undefined ? overrides.q : searchTyped
         })
       )
@@ -115,8 +126,8 @@ const TableKebersihanPetugas = () => {
       const res = await dispatch(
         postExportPetugas({
           q: filter,
-          tanggal_awal: tanggalAwal || '',
-          tanggal_akhir: tanggalAkhir || ''
+          tanggal_awal: toTanggal(tanggalAwal),
+          tanggal_akhir: toTanggal(tanggalAkhir)
         })
       ).unwrap()
 
@@ -171,8 +182,8 @@ const TableKebersihanPetugas = () => {
       id_cabang: '',
       id_lokasi: '',
       id_petugas: '',
-      tanggal_awal: format(defaultTanggalAwal, 'yyyy-MM-dd'),
-      tanggal_akhir: format(defaultTanggalAkhir, 'yyyy-MM-dd'),
+      tanggal_awal: defaultTanggalAwal,
+      tanggal_akhir: defaultTanggalAkhir,
       status: '',
       status_kondisi: '',
       q: ''
@@ -352,8 +363,8 @@ const TableKebersihanPetugas = () => {
         open={openDetail}
         onClose={() => setOpenDetail(false)}
         petugas={detailPetugas}
-        tanggalAwal={tanggalAwal}
-        tanggalAkhir={tanggalAkhir}
+        tanggalAwal={appliedRange.awal}
+        tanggalAkhir={appliedRange.akhir}
       />
     </Grid>
   )

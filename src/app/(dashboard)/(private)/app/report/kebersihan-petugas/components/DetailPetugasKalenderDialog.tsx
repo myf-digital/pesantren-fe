@@ -2,6 +2,10 @@
 
 import { useEffect, useMemo, useState } from 'react'
 
+import Link from 'next/link'
+
+import { useSession } from 'next-auth/react'
+
 import {
   Alert,
   Box,
@@ -33,13 +37,18 @@ import {
 import { id as localeId } from 'date-fns/locale'
 
 import { useAppDispatch } from '@/redux-store/hook'
+import { useCan } from '@/hooks/useCan'
 import { fetchKebersihanPetugasDetail } from '../../../kebersihan-inspeksi/slice/index'
+
+// Ditentukan backend dengan aturan yang sama seperti tabel & export
+type StatusSlot = 'INSPEKSI' | 'TIDAK_INSPEKSI' | 'TERJADWAL'
 
 type DetailRow = {
   tanggal: string
   kode_slot: string
   jam_mulai: string | null
   jam_selesai: string | null
+  status_slot: StatusSlot
   id_inspeksi: string | null
   waktu: string | null
   status_kondisi: 'BERSIH' | 'KOTOR' | 'RUSAK' | null
@@ -52,6 +61,7 @@ type Slot = {
   kode_slot: string
   jam_mulai: string | null
   jam_selesai: string | null
+  status: StatusSlot
   inspeksi: DetailRow[]
 }
 
@@ -59,6 +69,7 @@ type DaySummary = {
   slots: Slot[]
   total: number
   done: number
+  missed: number
   temuan: number
 }
 
@@ -80,30 +91,32 @@ const kondisiColor: Record<string, 'success' | 'warning' | 'error'> = {
 
 const jam = (value?: string | null) => (value ? String(value).slice(0, 5) : '')
 
-// Slot belum lewat bila jam selesainya belum tercapai. Slot tanpa jam dianggap selesai di akhir hari.
-const isSlotBelumLewat = (tanggal: string, slot: Pick<Slot, 'jam_mulai' | 'jam_selesai'>, now: Date) => {
+// Slot hari ini yang sedang berjalan. Form inspeksi selalu mencatat tanggal & jam saat ini,
+// jadi slot yang belum mulai, sudah lewat, atau di tanggal lain tidak bisa diinspeksi.
+const isSlotBerjalan = (tanggal: string, slot: Pick<Slot, 'jam_mulai' | 'jam_selesai'>, now: Date) => {
   const mulai = jam(slot.jam_mulai)
   const selesai = jam(slot.jam_selesai)
-  const awalHari = new Date(`${tanggal}T00:00:00`)
 
-  if (!selesai) return isBefore(now, addDays(awalHari, 1))
+  if (!mulai || !selesai || tanggal !== format(now, 'yyyy-MM-dd')) return false
 
-  const akhir = new Date(`${tanggal}T${selesai}:00`)
+  const jamNow = format(now, 'HH:mm')
 
-  // Slot melewati tengah malam, mis. 22:00 - 02:00, selesai keesokan harinya
-  return isBefore(now, mulai && selesai <= mulai ? addDays(akhir, 1) : akhir)
+  // Slot melewati tengah malam (mis. 22:00 - 02:00) berjalan sampai akhir hari ini
+  return jamNow >= mulai && (selesai <= mulai || jamNow < selesai)
 }
+
+const slotStatusChip = {
+  INSPEKSI: { color: 'success', label: 'Inspeksi' },
+  TIDAK_INSPEKSI: { color: 'error', label: 'Tidak Inspeksi' },
+  TERJADWAL: { color: 'secondary', label: 'Terjadwal' }
+} as const
 
 // Warna sel kalender berdasarkan capaian inspeksi pada hari itu.
 // Hari yang belum lengkap tetap "Terjadwal" sampai semua slotnya lewat.
-const dayStatus = (tanggal: string, day: DaySummary | undefined, now: Date) => {
+const dayStatus = (day: DaySummary | undefined) => {
   if (!day || day.total === 0) return null
   if (day.done === day.total) return { color: 'success', label: 'Lengkap' } as const
-
-  if (day.slots.some(slot => isSlotBelumLewat(tanggal, slot, now))) {
-    return { color: 'secondary', label: 'Terjadwal' } as const
-  }
-
+  if (day.done + day.missed < day.total) return { color: 'secondary', label: 'Terjadwal' } as const
   if (day.done > 0) return { color: 'warning', label: 'Sebagian' } as const
 
   return { color: 'error', label: 'Tidak Inspeksi' } as const
@@ -111,6 +124,8 @@ const dayStatus = (tanggal: string, day: DaySummary | undefined, now: Date) => {
 
 export default function DetailPetugasKalenderDialog({ open, onClose, petugas, tanggalAwal, tanggalAkhir }: Props) {
   const dispatch = useAppDispatch()
+  const { data: session } = useSession()
+  const canInspeksi = useCan('create', '/app/kebersihan-inspeksi/list')
 
   const [rows, setRows] = useState<DetailRow[]>([])
   const [loading, setLoading] = useState(false)
@@ -125,6 +140,10 @@ export default function DetailPetugasKalenderDialog({ open, onClose, petugas, ta
   const tanggalAwalStr = format(rangeStart, 'yyyy-MM-dd')
   const tanggalAkhirStr = format(rangeEnd, 'yyyy-MM-dd')
   const idPetugas = petugas?.id_petugas
+
+  // Tombol inspeksi hanya untuk kalender milik user yang login
+  const idPegawaiLogin = session?.userdata?.pegawai?.id_pegawai
+  const isMilikUser = Boolean(idPegawaiLogin) && String(idPegawaiLogin) === String(idPetugas)
 
   useEffect(() => {
     if (!open || !idPetugas) return
@@ -146,8 +165,16 @@ export default function DetailPetugasKalenderDialog({ open, onClose, petugas, ta
     request
       .unwrap()
       .then(result => {
-        setRows(result?.data || [])
+        const data: DetailRow[] = result?.data || []
+        const waktu = new Date()
+
+        setRows(data)
         setLoading(false)
+
+        // Langsung buka rincian hari ini bila ada slot user yang sedang berjalan
+        if (isMilikUser && canInspeksi && data.some(row => isSlotBerjalan(row.tanggal, row, waktu))) {
+          setSelected(format(waktu, 'yyyy-MM-dd'))
+        }
       })
       .catch(err => {
         // Request dibatalkan saat modal ditutup / unmount: abaikan
@@ -168,11 +195,17 @@ export default function DetailPetugasKalenderDialog({ open, onClose, petugas, ta
     const map: Record<string, DaySummary> = {}
 
     rows.forEach(row => {
-      const day = (map[row.tanggal] ??= { slots: [], total: 0, done: 0, temuan: 0 })
+      const day = (map[row.tanggal] ??= { slots: [], total: 0, done: 0, missed: 0, temuan: 0 })
       let slot = day.slots.find(s => s.kode_slot === row.kode_slot)
 
       if (!slot) {
-        slot = { kode_slot: row.kode_slot, jam_mulai: row.jam_mulai, jam_selesai: row.jam_selesai, inspeksi: [] }
+        slot = {
+          kode_slot: row.kode_slot,
+          jam_mulai: row.jam_mulai,
+          jam_selesai: row.jam_selesai,
+          status: row.status_slot,
+          inspeksi: []
+        }
         day.slots.push(slot)
       }
 
@@ -184,16 +217,29 @@ export default function DetailPetugasKalenderDialog({ open, onClose, petugas, ta
 
     Object.values(map).forEach(day => {
       day.total = day.slots.length
-      day.done = day.slots.filter(s => s.inspeksi.length > 0).length
+      day.done = day.slots.filter(s => s.status === 'INSPEKSI').length
+      day.missed = day.slots.filter(s => s.status === 'TIDAK_INSPEKSI').length
     })
 
     return map
   }, [rows])
 
-  // Jumlah hari berwarna merah di kalender, memakai dayStatus yang sama dengan warna sel
-  const totalTidakInspeksi = Object.entries(days).filter(
-    ([tanggal, day]) => dayStatus(tanggal, day, now)?.color === 'error'
-  ).length
+  // Ringkasan dijumlahkan dari data kalender, jadi selalu sama dengan isi selnya
+  const summary = useMemo(
+    () =>
+      Object.values(days).reduce(
+        (acc, day) => ({
+          jadwal: acc.jadwal + day.total,
+          inspeksi: acc.inspeksi + day.done,
+          tidakInspeksi: acc.tidakInspeksi + day.missed,
+          temuan: acc.temuan + day.temuan
+        }),
+        { jadwal: 0, inspeksi: 0, tidakInspeksi: 0, temuan: 0 }
+      ),
+    [days]
+  )
+
+  const angka = (value: number) => (loading || error ? '-' : value)
 
   const calendarDays = useMemo(() => {
     const start = startOfWeek(startOfMonth(month), { weekStartsOn: 1 })
@@ -235,25 +281,25 @@ export default function DetailPetugasKalenderDialog({ open, onClose, petugas, ta
           <Chip
             variant='tonal'
             color='primary'
-            label={`Jadwal: ${petugas.total_jadwal ?? 0} slot`}
+            label={`Jadwal: ${angka(summary.jadwal)}`}
             icon={<i className='tabler-calendar' />}
           />
           <Chip
             variant='tonal'
             color='success'
-            label={`Inspeksi: ${petugas.inspeksi ?? 0} slot`}
+            label={`Inspeksi: ${angka(summary.inspeksi)}`}
             icon={<i className='tabler-circle-check' />}
           />
           <Chip
             variant='tonal'
             color='error'
-            label={`Tidak Inspeksi: ${loading || error ? '-' : `${totalTidakInspeksi} hari`}`}
+            label={`Tidak Inspeksi: ${angka(summary.tidakInspeksi)}`}
             icon={<i className='tabler-circle-x' />}
           />
           <Chip
             variant='tonal'
             color='warning'
-            label={`Temuan: ${petugas.total_temuan ?? 0}`}
+            label={`Temuan: ${angka(summary.temuan)}`}
             icon={<i className='tabler-alert-triangle' />}
           />
         </Box>
@@ -306,7 +352,7 @@ export default function DetailPetugasKalenderDialog({ open, onClose, petugas, ta
                 const inMonth = isSameMonth(date, month)
                 const inRange = !isBefore(date, rangeStart) && !isAfter(date, rangeEnd)
                 const day = inRange ? days[key] : undefined
-                const status = dayStatus(key, day, now)
+                const status = dayStatus(day)
                 const clickable = Boolean(day && day.total > 0)
                 const isSelected = selected === key
 
@@ -346,6 +392,16 @@ export default function DetailPetugasKalenderDialog({ open, onClose, petugas, ta
                         >
                           {day.done}/{day.total}
                         </Typography>
+                        {day.missed > 0 && (
+                          <Box
+                            component='span'
+                            title={`${day.missed} slot tidak diinspeksi`}
+                            sx={{ display: 'flex', alignItems: 'center', color: 'error.main', fontSize: 12 }}
+                          >
+                            <i className='tabler-circle-x' style={{ fontSize: 13 }} />
+                            {day.missed}
+                          </Box>
+                        )}
                         {day.temuan > 0 && (
                           <Box
                             component='span'
@@ -384,7 +440,7 @@ export default function DetailPetugasKalenderDialog({ open, onClose, petugas, ta
                 </Box>
               ))}
               <Typography variant='caption' color='text.secondary'>
-                Angka di sel = slot diinspeksi / slot terjadwal
+                Angka di sel = slot diinspeksi / slot terjadwal, angka merah = slot tidak diinspeksi
               </Typography>
             </Box>
           </Box>
@@ -404,8 +460,8 @@ export default function DetailPetugasKalenderDialog({ open, onClose, petugas, ta
 
             <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
               {selectedDay.slots.map(slot => {
-                const done = slot.inspeksi.length > 0
-                const belumLewat = isSlotBelumLewat(selected!, slot, now)
+                const statusSlot = slotStatusChip[slot.status]
+                const bisaInspeksi = isMilikUser && canInspeksi && isSlotBerjalan(selected!, slot, now)
 
                 return (
                   <Box key={slot.kode_slot} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1, p: 2 }}>
@@ -420,12 +476,20 @@ export default function DetailPetugasKalenderDialog({ open, onClose, petugas, ta
                           </Typography>
                         )}
                       </Box>
-                      <Chip
-                        size='small'
-                        variant='tonal'
-                        color={done ? 'success' : belumLewat ? 'secondary' : 'error'}
-                        label={done ? 'Inspeksi' : belumLewat ? 'Terjadwal' : 'Tidak Inspeksi'}
-                      />
+                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+                        <Chip size='small' variant='tonal' color={statusSlot?.color} label={statusSlot?.label} />
+                        {bisaInspeksi && (
+                          <Button
+                            component={Link}
+                            href='/app/kebersihan-inspeksi/form'
+                            size='small'
+                            variant='contained'
+                            startIcon={<i className='tabler-clipboard-check' />}
+                          >
+                            Inspeksi
+                          </Button>
+                        )}
+                      </Box>
                     </Box>
 
                     {slot.inspeksi.map(item => (
