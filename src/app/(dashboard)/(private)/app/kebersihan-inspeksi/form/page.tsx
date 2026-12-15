@@ -76,6 +76,22 @@ const timeToDate = (time: any) => {
   return date
 }
 
+// Cek apakah waktu berada di rentang slot (jam_mulai <= waktu < jam_selesai).
+// Jam API berformat HH:mm:ss, jadi disamakan dulu ke HH:mm.
+const isSlotBerjalan = (slot: any, waktu: Date | null) => {
+  if (!waktu) return true
+  if (!slot?.jam_mulai || !slot?.jam_selesai) return false
+
+  const now = formatDate(waktu, 'HH:mm')
+  const mulai = String(slot.jam_mulai).slice(0, 5)
+  const selesai = String(slot.jam_selesai).slice(0, 5)
+
+  // Slot melewati tengah malam, mis. 22:00 - 02:00
+  if (mulai > selesai) return now >= mulai || now < selesai
+
+  return now >= mulai && now < selesai
+}
+
 const haris = [
   {
     label: 'Senin',
@@ -483,56 +499,51 @@ const FormValidationBasic = () => {
     }))
   }
 
-  // Auto pilih jadwal/slot sesuai jam sekarang, setelah jadwal petugas selesai dimuat
+  // Jadwal petugas yang slotnya sedang berjalan
+  const activeJadwal = useMemo(
+    () => todayJadwal.filter(j => j.master_slot_waktu && isSlotBerjalan(j.master_slot_waktu, state.waktu)),
+    [todayJadwal, state.waktu]
+  )
+
+  // Petugas sudah dipilih tapi jadwalnya belum selesai dimuat
+  const waitingJadwal = Boolean(state.id_petugas?.value) && !jadwalLoaded
+
+  // Opsi slot: hanya slot yang sedang berjalan. Bila petugas punya jadwal hari ini,
+  // dibatasi ke slot jadwalnya; bila tidak, diambil dari master slot.
+  const slotOptions = useMemo(() => {
+    if (waitingJadwal) return []
+    if (todayJadwal.length === 0) return storeSlot.datas.filter(slot => isSlotBerjalan(slot, state.waktu))
+
+    const map = new Map<string, any>()
+
+    activeJadwal.forEach(j => map.set(String(j.master_slot_waktu.kode_slot), j.master_slot_waktu))
+
+    return Array.from(map.values())
+  }, [waitingJadwal, todayJadwal, activeJadwal, storeSlot.datas, state.waktu])
+
+  // Auto pilih jadwal/slot yang sedang berjalan, setelah jadwal petugas selesai dimuat
   useEffect(() => {
-    if (Boolean(id)) return
+    if (Boolean(id) || waitingJadwal || state.id_jadwal?.value) return
 
-    // Petugas sudah dipilih tapi jadwalnya belum termuat: tunggu
-    if (state.id_petugas?.value && !jadwalLoaded) return
-
-    const timeNow = formatDate(state.waktu, 'HH:mm')
-
-    if (todayJadwal.length > 0) {
-      if (state.id_jadwal?.value) return
-
-      const findJadwal = todayJadwal.find(
-        (j: any) =>
-          j.master_slot_waktu && timeNow >= j.master_slot_waktu.jam_mulai && timeNow < j.master_slot_waktu.jam_selesai
-      )
-
-      if (findJadwal) applyJadwal(findJadwal)
+    if (activeJadwal.length > 0) {
+      applyJadwal(activeJadwal[0])
 
       return
     }
 
-    // Petugas tidak punya jadwal hari ini: pakai master slot sesuai jam sekarang
-    if (state.kode_slot?.value || storeSlot.datas.length === 0) return
+    // Slot terpilih masih termasuk opsi yang berjalan: pertahankan
+    if (slotOptions.some(slot => slot.kode_slot === state.kode_slot?.value)) return
 
-    const findSlot = storeSlot.datas.find(slot => timeNow >= slot.jam_mulai && timeNow < slot.jam_selesai)
+    const slot = slotOptions[0]
 
-    if (findSlot) {
-      setValue('kode_slot', { value: findSlot.kode_slot, label: slotLabel(findSlot) } as any)
-      setState(prevState => ({
-        ...prevState,
-        kode_slot: { value: findSlot.kode_slot, label: findSlot.kode_slot }
-      }))
-    }
+    setValue('kode_slot', slot ? ({ value: slot.kode_slot, label: slotLabel(slot) } as any) : null)
+    setState(prevState => ({
+      ...prevState,
+      kode_slot: slot ? { value: slot.kode_slot, label: slot.kode_slot } : null
+    }))
 
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, jadwalLoaded, todayJadwal, storeSlot.datas, state.id_petugas?.value])
-
-  // Opsi slot: hanya slot dari jadwal petugas hari ini; bila tidak ada jadwal, semua master slot
-  const slotOptions = useMemo(() => {
-    if (todayJadwal.length === 0) return storeSlot.datas
-
-    const map = new Map<string, any>()
-
-    todayJadwal.forEach((j: any) => {
-      if (j.master_slot_waktu) map.set(String(j.master_slot_waktu.kode_slot), j.master_slot_waktu)
-    })
-
-    return Array.from(map.values()).sort((a, b) => String(a.jam_mulai).localeCompare(String(b.jam_mulai)))
-  }, [todayJadwal, storeSlot.datas])
+  }, [id, waitingJadwal, activeJadwal, slotOptions])
 
   const onSubmit = () => {
     if (loading) return
@@ -721,7 +732,7 @@ const FormValidationBasic = () => {
         placeholder: 'Pilih Jadwal',
         required: false,
         options: {
-          values: todayJadwal.map(r => {
+          values: activeJadwal.map(r => {
             return {
               label: `${haris.find(d => d.value === r.hari)?.label?.toUpperCase()} ${r.kode_slot} (${r.master_slot_waktu?.jam_mulai?.slice(0, -3)} - ${r.master_slot_waktu?.jam_selesai?.slice(0, -3)})`,
               value: r.id_jadwal,

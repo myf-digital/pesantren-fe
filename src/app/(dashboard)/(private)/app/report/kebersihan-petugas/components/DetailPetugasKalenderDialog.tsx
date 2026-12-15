@@ -80,11 +80,30 @@ const kondisiColor: Record<string, 'success' | 'warning' | 'error'> = {
 
 const jam = (value?: string | null) => (value ? String(value).slice(0, 5) : '')
 
-// Warna sel kalender berdasarkan capaian inspeksi pada hari itu
-const dayStatus = (day: DaySummary | undefined, isFuture: boolean) => {
+// Slot belum lewat bila jam selesainya belum tercapai. Slot tanpa jam dianggap selesai di akhir hari.
+const isSlotBelumLewat = (tanggal: string, slot: Pick<Slot, 'jam_mulai' | 'jam_selesai'>, now: Date) => {
+  const mulai = jam(slot.jam_mulai)
+  const selesai = jam(slot.jam_selesai)
+  const awalHari = new Date(`${tanggal}T00:00:00`)
+
+  if (!selesai) return isBefore(now, addDays(awalHari, 1))
+
+  const akhir = new Date(`${tanggal}T${selesai}:00`)
+
+  // Slot melewati tengah malam, mis. 22:00 - 02:00, selesai keesokan harinya
+  return isBefore(now, mulai && selesai <= mulai ? addDays(akhir, 1) : akhir)
+}
+
+// Warna sel kalender berdasarkan capaian inspeksi pada hari itu.
+// Hari yang belum lengkap tetap "Terjadwal" sampai semua slotnya lewat.
+const dayStatus = (tanggal: string, day: DaySummary | undefined, now: Date) => {
   if (!day || day.total === 0) return null
-  if (isFuture) return { color: 'secondary', label: 'Terjadwal' } as const
   if (day.done === day.total) return { color: 'success', label: 'Lengkap' } as const
+
+  if (day.slots.some(slot => isSlotBelumLewat(tanggal, slot, now))) {
+    return { color: 'secondary', label: 'Terjadwal' } as const
+  }
+
   if (day.done > 0) return { color: 'warning', label: 'Sebagian' } as const
 
   return { color: 'error', label: 'Tidak Inspeksi' } as const
@@ -101,7 +120,7 @@ export default function DetailPetugasKalenderDialog({ open, onClose, petugas, ta
 
   const rangeStart = startOfDay(tanggalAwal || startOfMonth(new Date()))
   const rangeEnd = startOfDay(tanggalAkhir || new Date())
-  const today = startOfDay(new Date())
+  const now = new Date()
 
   const tanggalAwalStr = format(rangeStart, 'yyyy-MM-dd')
   const tanggalAkhirStr = format(rangeEnd, 'yyyy-MM-dd')
@@ -110,6 +129,7 @@ export default function DetailPetugasKalenderDialog({ open, onClose, petugas, ta
   useEffect(() => {
     if (!open || !idPetugas) return
 
+    setRows([])
     setMonth(startOfMonth(rangeEnd))
     setSelected(null)
     setError(false)
@@ -170,6 +190,11 @@ export default function DetailPetugasKalenderDialog({ open, onClose, petugas, ta
     return map
   }, [rows])
 
+  // Jumlah hari berwarna merah di kalender, memakai dayStatus yang sama dengan warna sel
+  const totalTidakInspeksi = Object.entries(days).filter(
+    ([tanggal, day]) => dayStatus(tanggal, day, now)?.color === 'error'
+  ).length
+
   const calendarDays = useMemo(() => {
     const start = startOfWeek(startOfMonth(month), { weekStartsOn: 1 })
     const end = endOfWeek(endOfMonth(month), { weekStartsOn: 1 })
@@ -210,19 +235,19 @@ export default function DetailPetugasKalenderDialog({ open, onClose, petugas, ta
           <Chip
             variant='tonal'
             color='primary'
-            label={`Jadwal: ${petugas.total_jadwal ?? 0}`}
+            label={`Jadwal: ${petugas.total_jadwal ?? 0} slot`}
             icon={<i className='tabler-calendar' />}
           />
           <Chip
             variant='tonal'
             color='success'
-            label={`Inspeksi: ${petugas.inspeksi ?? 0}`}
+            label={`Inspeksi: ${petugas.inspeksi ?? 0} slot`}
             icon={<i className='tabler-circle-check' />}
           />
           <Chip
             variant='tonal'
             color='error'
-            label={`Tidak Inspeksi: ${petugas.tidak_inspeksi ?? 0}`}
+            label={`Tidak Inspeksi: ${loading || error ? '-' : `${totalTidakInspeksi} hari`}`}
             icon={<i className='tabler-circle-x' />}
           />
           <Chip
@@ -281,7 +306,7 @@ export default function DetailPetugasKalenderDialog({ open, onClose, petugas, ta
                 const inMonth = isSameMonth(date, month)
                 const inRange = !isBefore(date, rangeStart) && !isAfter(date, rangeEnd)
                 const day = inRange ? days[key] : undefined
-                const status = dayStatus(day, isAfter(date, today))
+                const status = dayStatus(key, day, now)
                 const clickable = Boolean(day && day.total > 0)
                 const isSelected = selected === key
 
@@ -309,10 +334,7 @@ export default function DetailPetugasKalenderDialog({ open, onClose, petugas, ta
                       '&:hover': clickable ? { borderColor: 'primary.main' } : undefined
                     }}
                   >
-                    <Typography
-                      variant='body2'
-                      sx={{ fontWeight: isSameDayKey(date, today) ? 800 : 500, lineHeight: 1 }}
-                    >
+                    <Typography variant='body2' sx={{ fontWeight: isSameDayKey(date, now) ? 800 : 500, lineHeight: 1 }}>
                       {format(date, 'd')}
                     </Typography>
 
@@ -383,13 +405,10 @@ export default function DetailPetugasKalenderDialog({ open, onClose, petugas, ta
             <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
               {selectedDay.slots.map(slot => {
                 const done = slot.inspeksi.length > 0
-                const future = isAfter(new Date(`${selected}T00:00:00`), today)
+                const belumLewat = isSlotBelumLewat(selected!, slot, now)
 
                 return (
-                  <Box
-                    key={slot.kode_slot}
-                    sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1, p: 2 }}
-                  >
+                  <Box key={slot.kode_slot} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1, p: 2 }}>
                     <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 2 }}>
                       <Box>
                         <Typography variant='body2' sx={{ fontWeight: 700 }}>
@@ -404,8 +423,8 @@ export default function DetailPetugasKalenderDialog({ open, onClose, petugas, ta
                       <Chip
                         size='small'
                         variant='tonal'
-                        color={done ? 'success' : future ? 'secondary' : 'error'}
-                        label={done ? 'Inspeksi' : future ? 'Terjadwal' : 'Tidak Inspeksi'}
+                        color={done ? 'success' : belumLewat ? 'secondary' : 'error'}
+                        label={done ? 'Inspeksi' : belumLewat ? 'Terjadwal' : 'Tidak Inspeksi'}
                       />
                     </Box>
 
